@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plane Detector</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            min-height: 100%;
+        }
+
+        body {
+            font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            color: #0f2540;
+            background: linear-gradient(to bottom, #7fc4f0 0%, #b5ddf7 55%, #dff1fc 100%);
+            background-attachment: fixed;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 48px 16px;
+            overflow-x: hidden;
+        }
+
+        /* ---------- Sky ---------- */
+        #sky {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 0;
+        }
+
+        .cloud {
+            position: absolute;
+            left: 0;
+            animation-name: drift;
+            animation-timing-function: linear;
+            animation-iteration-count: infinite;
+            will-change: transform;
+        }
+
+        .cloud svg {
+            display: block;
+            width: 100%;
+            height: auto;
+            filter: drop-shadow(0 6px 10px rgba(70, 120, 170, 0.12));
+        }
+
+        /* Moves purely horizontally, so each cloud stays at its own height. */
+        @keyframes drift {
+            from { transform: translateX(-100%); }
+            to   { transform: translateX(100vw); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .cloud { animation-play-state: paused; }
+        }
+
+        /* ---------- Content ---------- */
+        .card {
+            position: relative;
+            z-index: 1;
+            width: 100%;
+            max-width: 640px;
+            text-align: center;
+        }
+
+        h1 {
+            margin: 0 0 10px;
+            font-size: 2.75rem;
+            font-weight: 800;
+            letter-spacing: -0.035em;
+        }
+
+        .description {
+            margin: 0 auto 28px;
+            max-width: 440px;
+            font-size: 1rem;
+            font-weight: 500;
+            line-height: 1.5;
+            color: #2c4a6b;
+        }
+
+        #select-btn {
+            font: inherit;
+            font-size: 1rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: #fff;
+            background: #1667c2;
+            border: 1px solid #0f529e;
+            border-radius: 6px;
+            padding: 12px 28px;
+            cursor: pointer;
+            box-shadow: 0 2px 0 #0f4a8c, 0 4px 10px rgba(15, 50, 90, 0.2);
+            transition: background 0.15s, transform 0.1s, box-shadow 0.1s;
+        }
+
+        #select-btn:hover { background: #125aab; }
+        #select-btn:active { transform: translateY(2px); box-shadow: 0 0 0 #0f4a8c, 0 2px 6px rgba(15, 50, 90, 0.2); }
+        #select-btn:focus-visible { outline: 2px solid #0f2540; outline-offset: 3px; }
+        #select-btn:disabled {
+            background: #6f9ccc;
+            border-color: #5f8cbc;
+            box-shadow: none;
+            cursor: wait;
+            transform: none;
+        }
+
+        .status {
+            min-height: 1.5em;
+            margin: 18px 0 0;
+            font-size: 0.95rem;
+            font-weight: 500;
+            color: #2c4a6b;
+        }
+
+        .status:empty { min-height: 0; margin: 0; }
+        .status.error { color: #c0392b; }
+
+        #results { display: none; margin-top: 8px; }
+
+        #detection-count {
+            margin: 0 0 14px;
+            font-size: 1.25rem;
+            font-weight: 600;
+            letter-spacing: -0.015em;
+        }
+
+        #result-image {
+            display: block;
+            width: 100%;
+            border-radius: 6px;
+            box-shadow: 0 4px 16px rgba(15, 50, 90, 0.25);
+        }
+
+        #detection-list {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 14px;
+        }
+
+        .chip {
+            font-size: 0.8rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            padding: 4px 10px;
+            border-radius: 4px;
+            background: #fff;
+            border: 1px solid #1667c2;
+            color: #1667c2;
+        }
+
+        body.dragging::after {
+            content: "";
+            position: fixed;
+            inset: 12px;
+            border: 2px dashed #1667c2;
+            border-radius: 6px;
+            pointer-events: none;
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+    <div id="sky" aria-hidden="true"></div>
+
+    <main class="card">
+        <h1>Plane Detector</h1>
+        <p class="description">
+            Upload a photo or satellite image and the model will find and box every airplane in it.
+        </p>
+
+        <button type="button" id="select-btn">Choose Image</button>
+        <input type="file" id="file-input" accept="image/*" hidden>
+
+        <p id="status" class="status" role="status"></p>
+
+        <section id="results">
+            <p id="detection-count"></p>
+            <img id="result-image" alt="Image with detected planes outlined">
+            <div id="detection-list"></div>
+        </section>
+    </main>
+
+    <script>
+        // ---------- Clouds ----------
+        const CLOUD_COUNT = 7;
+        const CLOUD_SHAPES = [
+            '<ellipse cx="60" cy="68" rx="44" ry="26"/><ellipse cx="102" cy="50" rx="46" ry="38"/><ellipse cx="148" cy="66" rx="40" ry="26"/><rect x="36" y="62" width="140" height="30" rx="15"/>',
+            '<ellipse cx="52" cy="70" rx="36" ry="22"/><ellipse cx="88" cy="54" rx="36" ry="30"/><ellipse cx="128" cy="46" rx="34" ry="32"/><ellipse cx="160" cy="68" rx="30" ry="22"/><rect x="30" y="66" width="156" height="26" rx="13"/>',
+            '<ellipse cx="70" cy="64" rx="50" ry="28"/><ellipse cx="120" cy="56" rx="42" ry="34"/><rect x="28" y="64" width="138" height="28" rx="14"/>',
+        ];
+
+        const rand = (min, max) => min + Math.random() * (max - min);
+
+        function makeCloud(index) {
+            const cloud = document.createElement('div');
+            cloud.className = 'cloud';
+
+            const width = rand(120, 320);
+            const duration = rand(80, 170);
+            // Spread clouds vertically by giving each its own band, with jitter.
+            const band = 85 / CLOUD_COUNT;
+            const top = index * band + rand(0, band * 0.8);
+
+            cloud.style.width = `${width}px`;
+            cloud.style.top = `${top}vh`;
+            cloud.style.opacity = rand(0.65, 0.95).toFixed(2);
+            cloud.style.animationDuration = `${duration}s`;
+            // Negative delay starts each cloud partway across the sky.
+            cloud.style.animationDelay = `-${rand(0, duration).toFixed(1)}s`;
+            if (Math.random() < 0.5) cloud.style.animationDirection = 'reverse';
+
+            const shape = CLOUD_SHAPES[Math.floor(Math.random() * CLOUD_SHAPES.length)];
+            const flip = Math.random() < 0.5 ? ' style="transform: scaleX(-1)"' : '';
+            cloud.innerHTML = `<svg viewBox="0 0 200 100"${flip}><g fill="#fff">${shape}</g></svg>`;
+            return cloud;
+        }
+
+        const sky = document.getElementById('sky');
+        for (let i = 0; i < CLOUD_COUNT; i++) sky.appendChild(makeCloud(i));
+
+        // ---------- Upload + detection ----------
+        const selectBtn = document.getElementById('select-btn');
+        const fileInput = document.getElementById('file-input');
+        const statusEl = document.getElementById('status');
+        const results = document.getElementById('results');
+        const resultImage = document.getElementById('result-image');
+        const detectionCount = document.getElementById('detection-count');
+        const detectionList = document.getElementById('detection-list');
+
+        function setStatus(text, isError = false) {
+            statusEl.textContent = text;
+            statusEl.classList.toggle('error', isError);
+        }
+
+        selectBtn.addEventListener('click', () => {
+            // Reset so picking the same file again still fires 'change'.
+            fileInput.value = '';
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+        // Dropping an image anywhere on the page also works.
+        ['dragenter', 'dragover'].forEach(evt => document.addEventListener(evt, (e) => {
+            e.preventDefault();
+            document.body.classList.add('dragging');
+        }));
+        ['dragleave', 'drop'].forEach(evt => document.addEventListener(evt, (e) => {
+            e.preventDefault();
+            if (evt === 'drop' || e.relatedTarget === null) document.body.classList.remove('dragging');
+        }));
+        document.addEventListener('drop', (e) => handleFile(e.dataTransfer.files[0]));
+
+        function handleFile(file) {
+            if (!file) return;
+            if (!file.type.startsWith('image/')) {
+                setStatus('Please choose an image file.', true);
+                return;
+            }
+            selectBtn.textContent = 'Choose Another Image';
+            uploadFile(file);
+        }
+
+        async function uploadFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            selectBtn.disabled = true;
+            setStatus('Looking for planes...');
+
+            try {
+                const response = await fetch('/detect', { method: 'POST', body: formData });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'Detection failed');
+
+                resultImage.src = data.image;
+                detectionCount.textContent = data.count === 0
+                    ? 'No planes found'
+                    : `Found ${data.count} plane${data.count === 1 ? '' : 's'}`;
+
+                detectionList.innerHTML = '';
+                data.detections
+                    .slice()
+                    .sort((a, b) => b.confidence - a.confidence)
+                    .forEach(det => {
+                        const chip = document.createElement('span');
+                        chip.className = 'chip';
+                        chip.textContent = `${Math.round(det.confidence * 100)}%`;
+                        detectionList.appendChild(chip);
+                    });
+
+                results.style.display = 'block';
+                setStatus('');
+            } catch (error) {
+                setStatus(`Error: ${error.message}`, true);
+            } finally {
+                selectBtn.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
